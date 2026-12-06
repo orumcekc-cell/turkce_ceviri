@@ -1,0 +1,35 @@
+name: Build Both Onvo TV & Samsung Phone APKs
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-apks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+      - name: Build Onvo TV Receiver APK
+        working-directory: onvo-tv-alici
+        run: gradle assembleDebug
+      - name: Build Samsung Phone Capture APK
+        working-directory: samsung-telefon-yakalayici
+        run: gradle assembleDebug
+      - name: Upload Onvo TV APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: KonsolAltyazi-OnvoTV-APK
+          path: onvo-tv-alici/app/build/outputs/apk/debug/app-debug.apk
+      - name: Upload Samsung Phone APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: KonsolAltyazi-SamsungTelefon-APK
+          path: samsung-telefon-yakalayici/app/build/outputs/apk/debug/app-debug.apk
