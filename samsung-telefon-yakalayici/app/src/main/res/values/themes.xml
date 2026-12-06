@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.KonsolAltyaziPhone" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">#0B0F17</item>
+        <item name="colorPrimary">#2563EB</item>
+        <item name="colorAccent">#2563EB</item>
+    </style>
+</resources>
