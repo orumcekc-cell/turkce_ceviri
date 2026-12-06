@@ -22,6 +22,8 @@ import com.journeyapps.barcodescanner.ScanOptions
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var localTvInput: EditText
+    private lateinit var geminiKeyInput: EditText
     private lateinit var serverUrlInput: EditText
     private lateinit var roomCodeInput: EditText
     private lateinit var gameTitleInput: EditText
@@ -40,7 +42,9 @@ class MainActivity : AppCompatActivity() {
                     putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, res.resultCode)
                     putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, res.data)
                     putExtra(ScreenCaptureService.EXTRA_SERVER_URL, serverUrlInput.text.toString().trim())
+                    putExtra(ScreenCaptureService.EXTRA_GEMINI_KEY, geminiKeyInput.text.toString().trim())
                     putExtra(ScreenCaptureService.EXTRA_ROOM_CODE, roomCodeInput.text.toString().trim().uppercase())
+                    putExtra(ScreenCaptureService.EXTRA_LOCAL_TV, localTvInput.text.toString().trim())
                     putExtra(ScreenCaptureService.EXTRA_GAME_TITLE, gameTitleInput.text.toString().trim())
                     putExtra(ScreenCaptureService.EXTRA_GENRE, "Aksiyon RPG")
                 }
@@ -71,6 +75,8 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        localTvInput = findViewById(R.id.localTvInput)
+        geminiKeyInput = findViewById(R.id.geminiKeyInput)
         serverUrlInput = findViewById(R.id.serverUrlInput)
         roomCodeInput = findViewById(R.id.roomCodeInput)
         gameTitleInput = findViewById(R.id.gameTitleInput)
@@ -78,6 +84,8 @@ class MainActivity : AppCompatActivity() {
         latestTurkishText = findViewById(R.id.latestTurkishText)
 
         val prefs = getSharedPreferences("ka_phone", MODE_PRIVATE)
+        localTvInput.setText(prefs.getString("local_tv", ""))
+        geminiKeyInput.setText(prefs.getString("gemini_key", ""))
         serverUrlInput.setText(prefs.getString("server_url", getString(R.string.default_server_url)))
         roomCodeInput.setText(prefs.getString("room_code", ""))
         gameTitleInput.setText(prefs.getString("game_title", "PlayStation Oyunu"))
@@ -95,16 +103,14 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnStartScreen).setOnClickListener {
             saveInputs()
-            if (roomCodeInput.text.toString().trim().isEmpty()) {
-                Toast.makeText(this, "Önce TV QR kodunu okutun veya Oda Kodu girin.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
+            if (!validateReady()) return@setOnClickListener
             val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             mediaProjLauncher.launch(mgr.createScreenCaptureIntent())
         }
 
         findViewById<Button>(R.id.btnStartAudio).setOnClickListener {
             saveInputs()
+            if (!validateReady()) return@setOnClickListener
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED
             ) {
@@ -121,10 +127,36 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun validateReady(): Boolean {
+        val hasTarget = localTvInput.text.toString().trim().isNotEmpty() ||
+            roomCodeInput.text.toString().trim().isNotEmpty()
+        if (!hasTarget) {
+            Toast.makeText(
+                this,
+                "Önce Onvo TV'deki QR kodu okutun veya TV IP adresini girin.",
+                Toast.LENGTH_SHORT
+            ).show()
+            return false
+        }
+        val hasEngine = geminiKeyInput.text.toString().trim().isNotEmpty() ||
+            serverUrlInput.text.toString().trim().isNotEmpty()
+        if (!hasEngine) {
+            Toast.makeText(
+                this,
+                "Gemini API Anahtarı veya aktif bir Sunucu Adresi girin.",
+                Toast.LENGTH_SHORT
+            ).show()
+            return false
+        }
+        return true
+    }
+
     private fun startAudioService() {
         val intent = Intent(this, AudioCaptureService::class.java).apply {
             putExtra(AudioCaptureService.EXTRA_SERVER_URL, serverUrlInput.text.toString().trim())
+            putExtra(AudioCaptureService.EXTRA_GEMINI_KEY, geminiKeyInput.text.toString().trim())
             putExtra(AudioCaptureService.EXTRA_ROOM_CODE, roomCodeInput.text.toString().trim().uppercase())
+            putExtra(AudioCaptureService.EXTRA_LOCAL_TV, localTvInput.text.toString().trim())
             putExtra(AudioCaptureService.EXTRA_GAME_TITLE, gameTitleInput.text.toString().trim())
             putExtra(AudioCaptureService.EXTRA_GENRE, "Aksiyon RPG")
         }
@@ -139,6 +171,17 @@ class MainActivity : AppCompatActivity() {
     private fun parsePairUri(raw: String) {
         try {
             val uri = Uri.parse(raw)
+            if (uri.scheme == "konsolaltyazi" && uri.host == "local") {
+                val ip = uri.getQueryParameter("ip").orEmpty()
+                val port = uri.getQueryParameter("port") ?: "8765"
+                if (ip.isNotEmpty()) {
+                    localTvInput.setText("$ip:$port")
+                    saveInputs()
+                    statusText.text = "Onvo TV Yerel Wi-Fi Bağlandı: $ip:$port"
+                }
+                return
+            }
+
             val pair = uri.getQueryParameter("pair") ?: uri.getQueryParameter("tv")
             if (!pair.isNullOrBlank()) {
                 roomCodeInput.setText(pair.uppercase())
@@ -154,6 +197,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveInputs() {
         getSharedPreferences("ka_phone", MODE_PRIVATE).edit()
+            .putString("local_tv", localTvInput.text.toString().trim())
+            .putString("gemini_key", geminiKeyInput.text.toString().trim())
             .putString("server_url", serverUrlInput.text.toString().trim())
             .putString("room_code", roomCodeInput.text.toString().trim().uppercase())
             .putString("game_title", gameTitleInput.text.toString().trim())

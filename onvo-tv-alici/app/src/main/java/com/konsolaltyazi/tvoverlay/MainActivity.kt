@@ -31,6 +31,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var serverUrlInput: EditText
     private lateinit var roomCodeText: TextView
     private lateinit var statusText: TextView
+    private lateinit var qrHintText: TextView
     private lateinit var qrImageView: ImageView
     private lateinit var controlPanel: LinearLayout
     private lateinit var pipSubtitleBox: LinearLayout
@@ -41,7 +42,16 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnStopOverlay: Button
 
     private var currentRoomCode: String = ""
+    private var localIp: String = "127.0.0.1"
     private var pipSseClient: SseClient? = null
+
+    private val localPipListener: (SubtitleEvent) -> Unit = { ev ->
+        runOnUiThread {
+            pipSpeakerText.text = ev.speaker
+            pipSpeakerText.visibility = if (ev.speaker.isNotEmpty()) View.VISIBLE else View.GONE
+            pipSubtitleText.text = ev.turkishText
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,6 +60,7 @@ class MainActivity : AppCompatActivity() {
         serverUrlInput = findViewById(R.id.serverUrlInput)
         roomCodeText = findViewById(R.id.roomCodeText)
         statusText = findViewById(R.id.statusText)
+        qrHintText = findViewById(R.id.qrHintText)
         qrImageView = findViewById(R.id.qrImageView)
         controlPanel = findViewById(R.id.controlPanel)
         pipSubtitleBox = findViewById(R.id.pipSubtitleBox)
@@ -59,12 +70,17 @@ class MainActivity : AppCompatActivity() {
         btnStartPip = findViewById(R.id.btnStartPip)
         btnStopOverlay = findViewById(R.id.btnStopOverlay)
 
+        // Start local Wi-Fi server & immediately render guaranteed offline QR code
+        LocalSubtitleServer.ensureStarted()
+        localIp = LocalSubtitleServer.getLocalIpAddress()
+        showLocalWifiQr()
+
         val prefs = getSharedPreferences("ka_prefs", MODE_PRIVATE)
         val defaultUrl = getString(R.string.default_server_url)
         serverUrlInput.setText(prefs.getString("server_url", defaultUrl))
 
         findViewById<Button>(R.id.btnNewRoom).setOnClickListener {
-            createRoom()
+            createRemoteRoom()
         }
 
         btnStartOverlay.setOnClickListener {
@@ -78,13 +94,20 @@ class MainActivity : AppCompatActivity() {
         btnStopOverlay.setOnClickListener {
             stopService(Intent(this, OverlayService::class.java))
             pipSseClient?.stop()
+            LocalSubtitleServer.removeListener(localPipListener)
             statusText.text = "Altyazı katmanı durduruldu."
         }
-
-        createRoom()
     }
 
-    private fun createRoom() {
+    private fun showLocalWifiQr() {
+        val target = "konsolaltyazi://local?ip=$localIp&port=${LocalSubtitleServer.PORT}"
+        qrImageView.setImageBitmap(generateQrBitmap(target, 420))
+        roomCodeText.text = "$localIp:${LocalSubtitleServer.PORT}"
+        statusText.text = "Yerel Wi-Fi Hazır · İnternet/sunucu olmadan QR okutabilirsiniz"
+        qrHintText.text = "Samsung telefon uygulamasından QR kodu okutup doğrudan Wi-Fi üzerinden altyazı gönderin"
+    }
+
+    private fun createRemoteRoom() {
         val baseUrl = serverUrlInput.text.toString().trim().trimEnd('/')
         if (baseUrl.isEmpty()) return
 
@@ -93,7 +116,7 @@ class MainActivity : AppCompatActivity() {
             .putString("server_url", baseUrl)
             .apply()
 
-        statusText.text = "TV odası oluşturuluyor..."
+        statusText.text = "Uzak sunucu odası oluşturuluyor..."
 
         Thread {
             var conn: HttpURLConnection? = null
@@ -101,19 +124,28 @@ class MainActivity : AppCompatActivity() {
                 val url = URL("$baseUrl/api/rooms")
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
+                    instanceFollowRedirects = false
                     connectTimeout = 8000
                     readTimeout = 8000
                 }
                 val code = conn.responseCode
-                val reader = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8))
-                val body = reader.readText()
-                if (code == 200) {
+                if (code == 302 || code == 401 || code == 403) {
+                    runOnUiThread {
+                        showLocalWifiQr()
+                        statusText.text = "Sunucu oturum istiyor (HTTP $code) · Yerel Wi-Fi QR aktif!"
+                    }
+                    return@Thread
+                }
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val body = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).readText()
+                if (code == 200 && body.trimStart().startsWith("{")) {
                     val room = JSONObject(body).optString("code", "")
                     if (room.isNotEmpty()) {
                         runOnUiThread {
                             currentRoomCode = room
                             roomCodeText.text = room
-                            statusText.text = "Hazır · iPhone kamerasıyla QR kodu okutun"
+                            statusText.text = "Uzak Sunucu Bağlı · Oda $room"
+                            qrHintText.text = "QR kodu okutup uzak sunucu üzerinden TV'ye bağlanın"
                             val pairUrl = "$baseUrl/?pair=$room"
                             qrImageView.setImageBitmap(generateQrBitmap(pairUrl, 420))
                         }
@@ -121,11 +153,13 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 runOnUiThread {
-                    statusText.text = "Oda oluşturulamadı (HTTP $code)"
+                    showLocalWifiQr()
+                    statusText.text = "Sunucu yanıt vermedi (HTTP $code) · Yerel Wi-Fi QR aktif!"
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 runOnUiThread {
-                    statusText.text = "Sunucu bağlantı hatası: ${e.localizedMessage ?: "Bilinmiyor"}"
+                    showLocalWifiQr()
+                    statusText.text = "Uzak sunucuya ulaşılamadı · Yerel Wi-Fi QR ile devam edebilirsiniz"
                 }
             } finally {
                 conn?.disconnect()
@@ -134,11 +168,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startTransparentOverlay() {
-        if (currentRoomCode.isEmpty()) {
-            Toast.makeText(this, "Önce TV oda kodu oluşturulmalı.", Toast.LENGTH_SHORT).show()
-            return
-        }
-
         if (!Settings.canDrawOverlays(this)) {
             try {
                 val intent = Intent(
@@ -148,13 +177,13 @@ class MainActivity : AppCompatActivity() {
                 startActivity(intent)
                 Toast.makeText(
                     this,
-                    "Listeden KonsolAltyazı TV için 'Üstte Göster' iznini açın. Ayarlar açılmazsa PiP Modu düğmesini kullanın.",
+                    "Listeden KonsolAltyazı TV için 'Üstte Göster' iznini açın. Ayarlar açılmazsa PiP Modu'nu kullanın.",
                     Toast.LENGTH_LONG
                 ).show()
             } catch (_: Exception) {
                 Toast.makeText(
                     this,
-                    "Bu Onvo TV ayar ekranını kısıtlıyor. Alternatif olarak 'PiP Altyazı Modu'nu başlatabilirsiniz.",
+                    "Bu Onvo TV ayar ekranını kısıtlıyor. 'PiP Modu (İzinsiz)' düğmesini kullanın.",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -163,7 +192,7 @@ class MainActivity : AppCompatActivity() {
 
         val serviceIntent = Intent(this, OverlayService::class.java).apply {
             putExtra(OverlayService.EXTRA_SERVER_URL, serverUrlInput.text.toString().trim())
-            putExtra(OverlayService.EXTRA_ROOM_CODE, currentRoomCode)
+            putExtra(OverlayService.EXTRA_ROOM_CODE, currentRoomCode.ifBlank { "YEREL-WIFI" })
             putExtra(OverlayService.EXTRA_FONT_SP, 28f)
         }
 
@@ -177,27 +206,31 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startPipFallback() {
-        if (currentRoomCode.isEmpty()) return
+        LocalSubtitleServer.ensureStarted()
+        LocalSubtitleServer.addListener(localPipListener)
 
         pipSseClient?.stop()
-        pipSseClient = SseClient(
-            serverUrl = serverUrlInput.text.toString().trim(),
-            roomCode = currentRoomCode,
-            onStatus = { s ->
-                runOnUiThread {
-                    if (pipSubtitleText.text.isNullOrBlank()) {
-                        pipSpeakerText.text = s
+        if (currentRoomCode.isNotBlank()) {
+            pipSseClient = SseClient(
+                serverUrl = serverUrlInput.text.toString().trim(),
+                roomCode = currentRoomCode,
+                onStatus = { s ->
+                    runOnUiThread {
+                        if (pipSubtitleText.text.isNullOrBlank()) {
+                            pipSpeakerText.text = s
+                        }
+                    }
+                },
+                onSubtitle = { ev ->
+                    runOnUiThread {
+                        pipSpeakerText.text = ev.speaker
+                        pipSpeakerText.visibility =
+                            if (ev.speaker.isNotEmpty()) View.VISIBLE else View.GONE
+                        pipSubtitleText.text = ev.turkishText
                     }
                 }
-            },
-            onSubtitle = { ev ->
-                runOnUiThread {
-                    pipSpeakerText.text = ev.speaker
-                    pipSpeakerText.visibility = if (ev.speaker.isNotEmpty()) View.VISIBLE else View.GONE
-                    pipSubtitleText.text = ev.turkishText
-                }
-            }
-        ).also { it.start() }
+            ).also { it.start() }
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
@@ -237,6 +270,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        LocalSubtitleServer.removeListener(localPipListener)
         pipSseClient?.stop()
         super.onDestroy()
     }

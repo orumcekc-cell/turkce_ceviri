@@ -31,7 +31,9 @@ class ScreenCaptureService : Service() {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
         const val EXTRA_SERVER_URL = "server_url"
+        const val EXTRA_GEMINI_KEY = "gemini_key"
         const val EXTRA_ROOM_CODE = "room_code"
+        const val EXTRA_LOCAL_TV = "local_tv"
         const val EXTRA_GAME_TITLE = "game_title"
         const val EXTRA_GENRE = "genre"
         const val ACTION_STOP = "com.konsolaltyazi.phonecapture.STOP_SCREEN"
@@ -48,6 +50,13 @@ class ScreenCaptureService : Service() {
     private var prevSamplePixels: IntArray? = null
     private var lastOriginal: String = ""
 
+    private val projectionCallback = object : MediaProjection.Callback() {
+        override fun onStop() {
+            running.set(false)
+            stopSelf()
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -61,20 +70,23 @@ class ScreenCaptureService : Service() {
         @Suppress("DEPRECATION")
         val resultData: Intent? = intent?.getParcelableExtra(EXTRA_RESULT_DATA)
         val serverUrl = intent?.getStringExtra(EXTRA_SERVER_URL).orEmpty()
+        val geminiKey = intent?.getStringExtra(EXTRA_GEMINI_KEY).orEmpty()
         val roomCode = intent?.getStringExtra(EXTRA_ROOM_CODE).orEmpty()
+        val localTv = intent?.getStringExtra(EXTRA_LOCAL_TV).orEmpty()
         val gameTitle = intent?.getStringExtra(EXTRA_GAME_TITLE).orEmpty()
         val genre = intent?.getStringExtra(EXTRA_GENRE).orEmpty()
 
-        if (resultCode != Activity.RESULT_OK || resultData == null || serverUrl.isBlank()) {
+        if (resultCode != Activity.RESULT_OK || resultData == null) {
             stopSelf()
             return START_NOT_STICKY
         }
 
         createChannel()
-        startForeground(NOTIF_ID, buildNotification(roomCode))
+        startForeground(NOTIF_ID, buildNotification(localTv.ifBlank { roomCode }))
 
         val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         mediaProjection = mgr.getMediaProjection(resultCode, resultData)
+        mediaProjection?.registerCallback(projectionCallback, android.os.Handler(android.os.Looper.getMainLooper()))
 
         val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val metrics = DisplayMetrics()
@@ -100,7 +112,7 @@ class ScreenCaptureService : Service() {
             while (running.get()) {
                 try {
                     Thread.sleep(1900)
-                    processLatestFrame(serverUrl, roomCode, gameTitle, genre)
+                    processLatestFrame(serverUrl, geminiKey, roomCode, localTv, gameTitle, genre)
                 } catch (_: InterruptedException) {
                     break
                 } catch (_: Exception) {
@@ -116,7 +128,9 @@ class ScreenCaptureService : Service() {
 
     private fun processLatestFrame(
         serverUrl: String,
+        geminiKey: String,
         roomCode: String,
+        localTv: String,
         gameTitle: String,
         genre: String
     ) {
@@ -138,7 +152,6 @@ class ScreenCaptureService : Service() {
             )
             fullBitmap.copyPixelsFromBuffer(buffer)
 
-            // Crop bottom subtitle region (y: 66%..95%, x: 8%..92%)
             val cropX = (image.width * 0.08f).toInt()
             val cropY = (image.height * 0.66f).toInt()
             val cropW = (image.width * 0.84f).toInt().coerceAtLeast(64)
@@ -153,7 +166,9 @@ class ScreenCaptureService : Service() {
 
             val output = TranslationApiClient.translateFrameAndBroadcast(
                 serverUrl = serverUrl,
+                geminiApiKey = geminiKey,
                 roomCode = roomCode,
+                localTvTarget = localTv,
                 imageBase64 = b64,
                 gameTitle = gameTitle,
                 genre = genre,
@@ -208,7 +223,7 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    private fun buildNotification(roomCode: String): Notification {
+    private fun buildNotification(target: String): Notification {
         val stopIntent = Intent(this, ScreenCaptureService::class.java).apply {
             action = ACTION_STOP
         }
@@ -221,7 +236,7 @@ class ScreenCaptureService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("KonsolAltyazı Telefon Ekranı Aktif")
-            .setContentText("PS Remote Play alt bandı Onvo TV ($roomCode) odasına aktarılıyor")
+            .setContentText("PS Remote Play alt bandı Onvo TV ($target) hedefine aktarılıyor")
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Durdur", stopPending)
             .setOngoing(true)
@@ -233,6 +248,7 @@ class ScreenCaptureService : Service() {
         workerThread?.interrupt()
         virtualDisplay?.release()
         imageReader?.close()
+        mediaProjection?.unregisterCallback(projectionCallback)
         mediaProjection?.stop()
         super.onDestroy()
     }

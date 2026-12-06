@@ -103,7 +103,7 @@
                     android:backgroundTint="#121824"
                     android:focusable="true"
                     android:padding="12dp"
-                    android:text="Yeni Oda Kodu"
+                    android:text="Uzak Sunucu Odası Aç"
                     android:textAllCaps="false"
                     android:textColor="#CBD5E1" />
 
@@ -135,7 +135,7 @@
                 android:layout_width="210dp"
                 android:layout_height="210dp"
                 android:background="#FFFFFF"
-                android:contentDescription="iPhone Eşleştirme QR Kodu"
+                android:contentDescription="iPhone/Samsung Eşleştirme QR Kodu"
                 android:padding="8dp" />
 
             <TextView
@@ -144,18 +144,19 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
                 android:fontFamily="monospace"
-                android:letterSpacing="0.15"
-                android:text="------"
+                android:letterSpacing="0.06"
+                android:text="192.168.x.x:8765"
                 android:textColor="#60A5FA"
-                android:textSize="26sp"
+                android:textSize="20sp"
                 android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/qrHintText"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:gravity="center"
-                android:text="iPhone kameranızla QR kodu okutup çeviriyi başlatın"
+                android:text="Telefon uygulamasından QR kodu okutup çeviriyi başlatın"
                 android:textColor="#94A3B8"
                 android:textSize="13sp" />
         </LinearLayout>

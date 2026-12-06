@@ -37,6 +37,12 @@ class OverlayService : Service() {
     private var sseClient: SseClient? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private val localListener: (SubtitleEvent) -> Unit = { ev ->
+        mainHandler.post {
+            showSubtitle(ev)
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -49,44 +55,48 @@ class OverlayService : Service() {
         val roomCode = intent?.getStringExtra(EXTRA_ROOM_CODE).orEmpty()
         val fontSp = intent?.getFloatExtra(EXTRA_FONT_SP, 26f) ?: 26f
 
-        if (serverUrl.isBlank() || roomCode.isBlank()) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
         createNotificationChannel()
-        startForeground(NOTIF_ID, buildNotification(roomCode))
+        startForeground(NOTIF_ID, buildNotification(roomCode.ifBlank { "Wi-Fi" }))
 
-        setupOverlayWindow(fontSp, roomCode)
+        LocalSubtitleServer.ensureStarted()
+        LocalSubtitleServer.addListener(localListener)
+
+        setupOverlayWindow(fontSp)
+
         sseClient?.stop()
-        sseClient = SseClient(
-            serverUrl = serverUrl,
-            roomCode = roomCode,
-            onStatus = { status ->
-                mainHandler.post {
-                    if (subtitleView?.text.isNullOrBlank()) {
-                        speakerView?.text = status
-                        speakerView?.visibility = View.VISIBLE
+        sseClient = null
+        if (serverUrl.isNotBlank() && roomCode.isNotBlank() && roomCode != "YEREL-WIFI") {
+            sseClient = SseClient(
+                serverUrl = serverUrl,
+                roomCode = roomCode,
+                onStatus = { status ->
+                    mainHandler.post {
+                        if (subtitleView?.text.isNullOrBlank()) {
+                            speakerView?.text = status
+                            speakerView?.visibility = View.VISIBLE
+                        }
                     }
+                },
+                onSubtitle = { ev ->
+                    mainHandler.post { showSubtitle(ev) }
                 }
-            },
-            onSubtitle = { ev ->
-                mainHandler.post {
-                    if (ev.speaker.isNotEmpty()) {
-                        speakerView?.text = ev.speaker
-                        speakerView?.visibility = View.VISIBLE
-                    } else {
-                        speakerView?.visibility = View.GONE
-                    }
-                    subtitleView?.text = ev.turkishText
-                }
-            }
-        ).also { it.start() }
+            ).also { it.start() }
+        }
 
         return START_STICKY
     }
 
-    private fun setupOverlayWindow(fontSp: Float, roomCode: String) {
+    private fun showSubtitle(ev: SubtitleEvent) {
+        if (ev.speaker.isNotEmpty()) {
+            speakerView?.text = ev.speaker
+            speakerView?.visibility = View.VISIBLE
+        } else {
+            speakerView?.visibility = View.GONE
+        }
+        subtitleView?.text = ev.turkishText
+    }
+
+    private fun setupOverlayWindow(fontSp: Float) {
         if (overlayView != null) return
 
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -96,7 +106,8 @@ class OverlayService : Service() {
         speakerView = view.findViewById(R.id.overlaySpeaker)
         subtitleView = view.findViewById(R.id.overlaySubtitle)
         subtitleView?.textSize = fontSp
-        speakerView?.text = "Oda $roomCode · iPhone bekleniyor"
+        val ip = LocalSubtitleServer.getLocalIpAddress()
+        speakerView?.text = "Yerel Wi-Fi Hazır · $ip:${LocalSubtitleServer.PORT}"
         subtitleView?.text = ""
 
         val layoutFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -139,7 +150,7 @@ class OverlayService : Service() {
         }
     }
 
-    private fun buildNotification(roomCode: String): Notification {
+    private fun buildNotification(label: String): Notification {
         val stopIntent = Intent(this, OverlayService::class.java).apply {
             action = ACTION_STOP
         }
@@ -152,7 +163,7 @@ class OverlayService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("KonsolAltyazı TV Aktif")
-            .setContentText("Oda $roomCode üzerinden Türkçe altyazılar dinleniyor")
+            .setContentText("$label üzerinden Türkçe altyazılar dinleniyor")
             .setSmallIcon(android.R.drawable.ic_menu_info_details)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Durdur", stopPending)
             .setOngoing(true)
@@ -160,6 +171,7 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        LocalSubtitleServer.removeListener(localListener)
         sseClient?.stop()
         sseClient = null
         overlayView?.let {

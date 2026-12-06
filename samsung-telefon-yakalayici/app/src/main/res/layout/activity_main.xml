@@ -41,19 +41,39 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            android:text="TV Oda Kodu"
+            android:layout_marginTop="16dp"
+            android:text="Onvo TV Yerel Wi-Fi Adresi (QR ile otomatik dolar)"
             android:textColor="#94A3B8"
             android:textSize="12sp" />
 
         <EditText
-            android:id="@+id/roomCodeInput"
+            android:id="@+id/localTvInput"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:background="#121824"
-            android:hint="Örn. PS4821"
-            android:inputType="textCapCharacters"
+            android:hint="Örn. 192.168.1.45:8765"
+            android:inputType="textUri"
+            android:padding="12dp"
+            android:textColor="#60A5FA"
+            android:textColorHint="#64748B" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="Gemini API Anahtarı (Doğrudan hızlı çeviri için önerilir)"
+            android:textColor="#94A3B8"
+            android:textSize="12sp" />
+
+        <EditText
+            android:id="@+id/geminiKeyInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="#121824"
+            android:hint="AIza..."
+            android:inputType="textPassword"
             android:padding="12dp"
             android:textColor="#FFFFFF"
             android:textColorHint="#64748B" />
@@ -80,7 +100,27 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
-            android:text="Sunucu Adresi"
+            android:text="TV Oda Kodu (Yalnızca Uzak Sunucu Modunda)"
+            android:textColor="#94A3B8"
+            android:textSize="12sp" />
+
+        <EditText
+            android:id="@+id/roomCodeInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="#121824"
+            android:hint="Boş bırakılabilir"
+            android:inputType="textCapCharacters"
+            android:padding="12dp"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#64748B" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="Uzak Sunucu Adresi (Opsiyonel)"
             android:textColor="#94A3B8"
             android:textSize="12sp" />
 
